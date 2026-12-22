@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 坦克动荡竞技场 - 极简混战版</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">⚔</div>
+      <div>
+        <h1>AI 坦克动荡竞技场</h1>
+        <div class="brand-sub">极简几何迷宫 · 一击必杀 · 组队/自由混战</div>
+      </div>
+    </div>
+    <div class="topbar-controls">
+      <label class="field-inline">
+        赛制
+        <select id="modeSelect">
+          <option value="team">组队混战（按槽位分队）</option>
+          <option value="ffa">自由混战（各自为战）</option>
+        </select>
+      </label>
+      <label class="field-inline">
+        地图
+        <select id="mapSelect"></select>
+      </label>
+      <label class="toggle-chip" title="开启后炮弹可以误杀队友">
+        <input type="checkbox" id="friendlyFireToggle" checked />
+        友军误伤
+      </label>
+      <label class="toggle-chip" title="开启后场上会刷新激光炮/散弹/追踪导弹/地雷">
+        <input type="checkbox" id="specialWeaponsToggle" checked />
+        特殊武器
+      </label>
+      <label class="toggle-chip" title="开启后 40s 开始加时缩圈防拖局">
+        <input type="checkbox" id="zoneToggle" checked />
+        加时缩圈
+      </label>
+      <label class="toggle-chip" title="显示墙端点、弹道延长线与队友连线">
+        <input type="checkbox" id="debugToggle" />
+        调试
+      </label>
+      <button class="btn" id="theaterBtn" title="隐藏左右栏进入纯净观战模式">🎬 剧场模式</button>
+      <button class="btn btn-accent" id="openPromptBtn">✨ 获取模型 Prompt</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- 左栏：选手槽位与组队 -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2 class="panel-title">参赛槽位 (<span id="botActiveLabel">6</span>/<span id="botCountLabel">6</span>)</h2>
+        <div class="ctrl-group">
+          <button class="btn btn-sm btn-accent" id="addBotBtn" title="最多支持 10 个槽位">＋ 添加</button>
+          <button class="btn btn-sm" id="presetNamesBtn" title="填入常见大模型名">大模型名</button>
+        </div>
+      </div>
+      <div class="quick-presets" id="quickPresets">
+        <button class="btn btn-sm" data-preset="1v1">1v1</button>
+        <button class="btn btn-sm" data-preset="2v2">2v2</button>
+        <button class="btn btn-sm" data-preset="2v2v2">2v2v2</button>
+        <button class="btn btn-sm" data-preset="3v3">3v3</button>
+        <button class="btn btn-sm" data-preset="8ffa">8人混战</button>
+      </div>
+      <div id="botList" class="bot-list"></div>
+      <div class="bot-footer">
+        <button class="btn btn-sm" id="resetBotsBtn">重置演示</button>
+        <button class="btn btn-sm" id="exportConfigBtn">导出</button>
+        <button class="btn btn-sm" id="importConfigBtn">导入</button>
+        <input type="file" id="importFileInput" accept=".json" style="display:none" />
+      </div>
+    </section>
+
+    <!-- 中栏：极简白底战场 -->
+    <section class="panel arena-panel">
+      <div class="arena-hud">
+        <span class="hud-mode" id="hudModeLabel">AI 坦克动荡：2v2v2</span>
+        <div class="hud-teams" id="hudTeams"></div>
+        <span class="hud-clock" id="hudClock">00:00.0</span>
+      </div>
+
+      <div class="arena-stage">
+        <canvas id="arenaCanvas" width="776" height="596"></canvas>
+
+        <!-- 视频同款结算击杀记录浮卡 -->
+        <div class="kill-card-overlay" id="killCardOverlay">
+          <div class="kill-card-head">
+            <span>本局击杀记录</span>
+            <span class="kill-card-mode" id="killCardMode">2v2v2</span>
+          </div>
+          <div class="kill-card-body" id="killCardBody"></div>
+        </div>
+      </div>
+
+      <div class="controls-bar">
+        <div class="ctrl-group">
+          <button class="btn btn-primary" id="playPauseBtn">▶ 开始对战</button>
+          <button class="btn" id="restartBtn">↻ 重开本局</button>
+        </div>
+        <div class="ctrl-group" id="speedGroup">
+          <button class="btn btn-sm" data-speed="0.5">0.5x</button>
+          <button class="btn btn-sm btn-active" data-speed="1">1x</button>
+          <button class="btn btn-sm" data-speed="2">2x</button>
+          <button class="btn btn-sm" data-speed="4">4x</button>
+        </div>
+        <div class="ctrl-group">
+          <button class="btn btn-sm btn-blue" data-batch="10">跑10局</button>
+          <button class="btn btn-sm btn-blue" data-batch="30">跑30局</button>
+          <button class="btn btn-sm btn-blue" data-batch="50">跑50局</button>
+          <label class="toggle-chip" style="padding:3px 7px;font-size:11.5px;">
+            <input type="checkbox" id="rotateMapsToggle" checked />
+            轮换图
+          </label>
+          <button class="btn btn-sm btn-record" id="recordBtn" title="合成 HUD + 战场 + 结算浮卡并导出 .webm 视频">⏺ 录屏导出</button>
+          <button class="btn btn-sm theater-only" id="exitTheaterBtn">✕ 退出剧场</button>
+        </div>
+      </div>
+
+      <div class="legend-hint" id="ruleHint">
+        规则：一击必杀 · 炮弹碰墙最多反弹 5 次（会自杀/可误伤队友）· 每人最多 5 发在场 · 特殊武器：开 · 40s 缩圈：开
+      </div>
+    </section>
+
+    <!-- 右栏：战报与跑分榜 -->
+    <section class="panel">
+      <div class="tabs">
+        <button class="tab-btn active" data-rtab="match">本局战况</button>
+        <button class="tab-btn" data-rtab="batch">批量跑分榜</button>
+      </div>
+
+      <div id="tab-match" class="tab-pane active">
+        <div id="standingsList" class="standings-list"></div>
+        <div class="feed-history">
+          <h4>战斗播报</h4>
+          <ul id="feedList" class="feed-list"></ul>
+        </div>
+      </div>
+
+      <div id="tab-batch" class="tab-pane">
+        <div id="batchContainer">
+          <div class="empty-hint">点击「跑10局 / 跑30局 / 跑50局」，按当前赛制高速统计真实胜率与误杀/自杀次数。</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 代码编辑弹窗 -->
+  <div class="modal-backdrop" id="codeModal">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="codeModalTitle">编辑 Bot 代码</h2>
+        <button class="btn btn-sm" id="closeCodeModalBtn">✕ 关闭</button>
+      </div>
+      <div class="modal-body">
+        <div class="hint-row">
+          <span>可直接粘贴大模型的完整回复，会自动剥离 Markdown 代码围栏与多余文字。</span>
+          <button class="btn btn-sm" id="loadTemplateBtn">载入极简模板</button>
+        </div>
+        <textarea id="codeTextarea" class="code-editor" spellcheck="false" placeholder="粘贴包含 function decide(state, memory) 的代码..."></textarea>
+        <div id="codeStatusBanner" class="status-banner"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-accent" id="smokeTestBtn">🧪 语法与 60 帧冒烟测试</button>
+        <div class="ctrl-group">
+          <button class="btn" id="cancelCodeBtn">取消</button>
+          <button class="btn btn-primary" id="saveCodeBtn">保存并应用</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Prompt 中心弹窗 -->
+  <div class="modal-backdrop" id="promptModal">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>✨ 模型提示词中心（直接复制给豆包 / GPT / Claude / Gemini / DeepSeek / Kimi）</h2>
+        <button class="btn btn-sm" id="closePromptModalBtn">✕ 关闭</button>
+      </div>
+      <div class="modal-body">
+        <div class="tabs" style="margin-bottom:0;">
+          <button class="tab-btn active" data-ptab="genesis">初版参赛 Prompt</button>
+          <button class="tab-btn" data-ptab="evolution">赛后复盘进化 Prompt</button>
+        </div>
+
+        <div id="ptab-genesis" class="tab-pane active">
+          <div class="hint-row" style="margin-bottom:8px;">
+            <label class="field-inline">
+              战术风格：
+              <select id="promptStyleSelect">
+                <option value="free">自由发挥（综合最强）</option>
+                <option value="ricochet">几何弹射大师（盲射拐角）</option>
+                <option value="teamwork">团队配合型（交叉火力防误伤）</option>
+                <option value="aggressive">激进突击型（近战压制）</option>
+                <option value="survivor">极限生存老六（前瞻躲弹）</option>
+              </select>
+            </label>
+            <button class="btn btn-accent btn-sm" id="copyGenesisBtn">📋 一键复制初版 Prompt</button>
+          </div>
+          <textarea id="genesisPromptBox" class="prompt-box" readonly></textarea>
+        </div>
+
+        <div id="ptab-evolution" class="tab-pane">
+          <div class="hint-row" style="margin-bottom:8px;">
+            <label class="field-inline">
+              选择选手：
+              <select id="evoBotSelect"></select>
+            </label>
+            <button class="btn btn-accent btn-sm" id="copyEvoBtn">📋 一键复制复盘 Prompt</button>
+          </div>
+          <textarea id="evoPromptBox" class="prompt-box" readonly></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <span class="brand-sub">小贴士：组队模式下可在每张槽位卡片直接选队（队A / B / C / D），也可用顶部快捷编队一键切换。</span>
+        <button class="btn" id="donePromptBtn">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="js/maps.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/bots.js"></script>
+  <script src="js/prompts.js"></script>
+  <script src="js/renderer.js"></script>
+  <script src="js/recorder.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
