@@ -276,8 +276,8 @@
     '}'
   ].join('\n');
 
-  // 6 default bots matching the clean video palette (Red, Slate Gray, Orange, Purple, Blue, Black)
-  var DEFAULT_BOTS = [
+  // 6 fallback demo bots (used only if default-bots.js is not loaded)
+  var FALLBACK_BOTS = [
     { id: 'slot-1', name: '演示红方', color: '#e11d48', enabled: true, team: 'A', code: CODE_AGGRESSIVE },
     { id: 'slot-2', name: '演示灰方', color: '#64748b', enabled: true, team: 'A', code: CODE_SNIPER },
     { id: 'slot-3', name: '演示橙方', color: '#f97316', enabled: true, team: 'B', code: CODE_FLANKER },
@@ -285,6 +285,10 @@
     { id: 'slot-5', name: '演示蓝方', color: '#2563eb', enabled: true, team: 'C', code: CODE_SNIPER },
     { id: 'slot-6', name: '演示黑方', color: '#1f2937', enabled: true, team: 'C', code: CODE_AGGRESSIVE }
   ];
+
+  var DEFAULT_BOTS = (Array.isArray(TA.DefaultBotsData) && TA.DefaultBotsData.length >= 2)
+    ? TA.DefaultBotsData
+    : FALLBACK_BOTS;
 
   var PRESET_LLM_NAMES = ['豆包', 'GPT', 'Claude', 'Gemini', 'DeepSeek', 'Kimi', 'Qwen', 'Grok'];
 
