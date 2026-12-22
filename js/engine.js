@@ -387,7 +387,9 @@
           survivalTime: 0
         },
         muzzleFlash: 0,
-        trailDist: 0
+        trailDist: 0,
+        lastAction: null,
+        aiPhase: i % 2
       });
     }
 
@@ -1092,6 +1094,22 @@
           continue;
         }
 
+        // Staggered 30Hz AI with adaptive throttling for heavy LLM scripts (physics remains 60Hz)
+        var ema = t.stats.emaCallMs;
+        var interval = ema > 4.5 ? 4 : ema > 2.2 ? 3 : 2;
+        var shouldThink = t.lastAction === null || ((state.tick + t.aiPhase) % interval === 0);
+
+        if (!shouldThink) {
+          actions[i] = {
+            moveX: t.lastAction.moveX,
+            moveY: t.lastAction.moveY,
+            aim: t.lastAction.aim,
+            shoot: false,
+            taunt: ''
+          };
+          continue;
+        }
+
         var view = buildBotView(t);
         var res = null;
         var t0 = performance.now();
@@ -1127,6 +1145,7 @@
           mx /= mag;
           my /= mag;
         }
+        t.lastAction = { moveX: mx, moveY: my, aim: aim };
         actions[i] = { moveX: mx, moveY: my, aim: aim, shoot: shoot, taunt: taunt };
       }
 
