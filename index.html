@@ -67,7 +67,7 @@
       </div>
       <div id="botList" class="bot-list"></div>
       <div class="bot-footer">
-        <button class="btn btn-sm" id="resetBotsBtn">重置演示</button>
+        <button class="btn btn-sm" id="resetBotsBtn">重置默认</button>
         <button class="btn btn-sm" id="exportConfigBtn">导出</button>
         <button class="btn btn-sm" id="importConfigBtn">导入</button>
         <input type="file" id="importFileInput" accept=".json" style="display:none" />
@@ -165,7 +165,7 @@
             <button class="btn btn-sm btn-danger" id="clearCodeBtn" title="清空当前输入框并聚焦">🗑 一键清空</button>
             <select id="templateSelect" title="选择内置默认模板">
               <option value="">载入内置模板…</option>
-              <option value="slot_default">恢复该槽位默认演示代码</option>
+              <option value="slot_default">恢复该槽位默认代码</option>
               <option value="simple">极简入门模板</option>
               <option value="aggressive">激进突击模板</option>
               <option value="sniper">几何弹射模板</option>
@@ -239,6 +239,7 @@
 
   <script src="js/maps.js"></script>
   <script src="js/engine.js"></script>
+  <script src="js/default-bots.js"></script>
   <script src="js/bots.js"></script>
   <script src="js/prompts.js"></script>
   <script src="js/renderer.js"></script>
