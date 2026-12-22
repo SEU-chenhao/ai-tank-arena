@@ -51,36 +51,69 @@
 
   function createRecorder(sourceCanvas, callbacks) {
     var cb = callbacks || {};
+    // 2x Retina HD output: 1680x1400 (even dimensions compatible with H.264 / MP4)
+    var SCALE = 2;
     var OUT_W = 840;
     var HUD_H = 56;
-    var ARENA_H = 645;
+    var ARENA_H = 644;
     var OUT_H = HUD_H + ARENA_H;
+    var VIDEO_BITRATE = 12000000; // 12 Mbps sharp crisp vector rendering
 
     var comp = document.createElement('canvas');
-    comp.width = OUT_W;
-    comp.height = OUT_H;
+    comp.width = OUT_W * SCALE;
+    comp.height = OUT_H * SCALE;
     var ctx = comp.getContext('2d');
+    ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
 
     var recorder = null;
     var chunks = [];
     var active = false;
     var startMs = 0;
     var autoStopTimer = null;
+    var activeFormat = null;
 
     function isSupported() {
       return typeof global.MediaRecorder === 'function' && typeof comp.captureStream === 'function';
     }
 
-    function pickMimeType() {
-      var cands = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
-      for (var i = 0; i < cands.length; i++) {
-        if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(cands[i])) return cands[i];
+    function pickFormat() {
+      var mp4Cands = [
+        'video/mp4;codecs=avc1.64002A',
+        'video/mp4;codecs=avc1.640028',
+        'video/mp4;codecs=avc1.4D4028',
+        'video/mp4;codecs=avc1.42E01E',
+        'video/mp4;codecs=h264',
+        'video/mp4'
+      ];
+      var webmCands = [
+        'video/webm;codecs=vp9',
+        'video/webm;codecs=vp8',
+        'video/webm'
+      ];
+      var canCheck = typeof MediaRecorder !== 'undefined' && typeof MediaRecorder.isTypeSupported === 'function';
+      if (canCheck) {
+        for (var i = 0; i < mp4Cands.length; i++) {
+          if (MediaRecorder.isTypeSupported(mp4Cands[i])) {
+            return { mime: mp4Cands[i], ext: 'mp4', isMp4: true };
+          }
+        }
+        for (var j = 0; j < webmCands.length; j++) {
+          if (MediaRecorder.isTypeSupported(webmCands[j])) {
+            return { mime: webmCands[j], ext: 'webm', isMp4: false };
+          }
+        }
       }
-      return '';
+      return { mime: '', ext: 'webm', isMp4: false };
     }
 
     function drawFrame(report) {
       if (!active || !report) return;
+
+      ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
 
       // Background
       ctx.fillStyle = '#eef1f5';
@@ -112,7 +145,6 @@
         ctx.textAlign = 'center';
         ctx.fillText(bannerText, OUT_W / 2, HUD_H / 2 + 1);
       } else {
-        // Draw compact team summary pills
         var groups = report.mode === 'ffa'
           ? report.bots.slice(0, 6).map(function (b) { return { alive: b.alive, members: [b] }; })
           : report.teams;
@@ -160,7 +192,7 @@
       ctx.textAlign = 'right';
       ctx.fillText(formatClock(report.duration), OUT_W - 18, HUD_H / 2);
 
-      // Arena Canvas
+      // Arena Canvas (source is >= 2x DPR during recording for razor-sharp output)
       ctx.drawImage(sourceCanvas, 0, HUD_H, OUT_W, ARENA_H);
 
       // Victory Kill Card overlay baked into exported video
@@ -183,7 +215,6 @@
         ctx.fill();
         ctx.stroke();
 
-        // Head
         ctx.font = 'bold 13px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
         ctx.fillStyle = '#111827';
         ctx.textAlign = 'left';
@@ -240,36 +271,50 @@
         return false;
       }
       chunks = [];
+      activeFormat = pickFormat();
       var stream = comp.captureStream(60);
-      var mime = pickMimeType();
+      var opts = { videoBitsPerSecond: VIDEO_BITRATE };
+      if (activeFormat.mime) opts.mimeType = activeFormat.mime;
+
       try {
-        recorder = mime ? new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 4000000 }) : new MediaRecorder(stream);
+        recorder = new MediaRecorder(stream, opts);
       } catch (e) {
-        if (cb.onError) cb.onError('录屏启动失败：' + (e && e.message ? e.message : String(e)));
-        return false;
+        // Fallback without explicit mime/bitrate if driver rejects chosen H.264 profile
+        try {
+          activeFormat = { mime: 'video/webm', ext: 'webm', isMp4: false };
+          recorder = new MediaRecorder(stream, { videoBitsPerSecond: VIDEO_BITRATE });
+        } catch (e2) {
+          if (cb.onError) cb.onError('录屏启动失败：' + (e2 && e2.message ? e2.message : String(e2)));
+          return false;
+        }
       }
+
       recorder.ondataavailable = function (ev) {
         if (ev.data && ev.data.size > 0) chunks.push(ev.data);
       };
       recorder.onstop = function () {
         if (autoStopTimer) { clearTimeout(autoStopTimer); autoStopTimer = null; }
         active = false;
-        var blob = new Blob(chunks, { type: mime || 'video/webm' });
+        var fmt = activeFormat || { mime: 'video/webm', ext: 'webm', isMp4: false };
+        var blob = new Blob(chunks, { type: fmt.mime || (fmt.isMp4 ? 'video/mp4' : 'video/webm') });
         var url = URL.createObjectURL(blob);
         var a = document.createElement('a');
         var stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
         a.href = url;
-        a.download = 'ai-tank-battle-' + stamp + '.webm';
+        a.download = 'ai-tank-battle-' + stamp + '.' + fmt.ext;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
-        if (cb.onStop) cb.onStop(blob.size);
+        if (cb.onStop) {
+          cb.onStop({ size: blob.size, ext: fmt.ext, mime: fmt.mime, isMp4: fmt.isMp4 });
+        }
       };
-      recorder.start(200);
+
+      recorder.start(250);
       active = true;
       startMs = performance.now();
-      if (cb.onStart) cb.onStart();
+      if (cb.onStart) cb.onStart({ ext: activeFormat.ext, mime: activeFormat.mime, isMp4: activeFormat.isMp4 });
       return true;
     }
 
@@ -297,6 +342,7 @@
     return {
       isSupported: isSupported,
       isRecording: function () { return active; },
+      pickFormat: pickFormat,
       start: start,
       stop: stop,
       scheduleAutoStop: scheduleAutoStop,
