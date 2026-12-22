@@ -109,10 +109,18 @@
     return text;
   }
 
+  var _compileCache = {};
+  var _compileCacheKeys = [];
+  var COMPILE_CACHE_MAX = 64;
+
   function compileBotCode(rawCode) {
     var clean = stripLLMCode(rawCode);
     if (!clean) {
       return { ok: false, fn: null, cleanCode: '', error: '代码为空，请输入或粘贴包含 decide(state, memory) 的 JS 函数。' };
+    }
+
+    if (Object.prototype.hasOwnProperty.call(_compileCache, clean)) {
+      return { ok: true, fn: _compileCache[clean], cleanCode: clean, error: null };
     }
 
     var prepared = clean
@@ -147,6 +155,13 @@
     if (typeof compiledFn !== 'function') {
       return { ok: false, fn: null, cleanCode: clean, error: '未找到有效的入口函数 `function decide(state, memory)`。' };
     }
+
+    if (_compileCacheKeys.length >= COMPILE_CACHE_MAX) {
+      var oldest = _compileCacheKeys.shift();
+      delete _compileCache[oldest];
+    }
+    _compileCache[clean] = compiledFn;
+    _compileCacheKeys.push(clean);
 
     return { ok: true, fn: compiledFn, cleanCode: clean, error: null };
   }
@@ -298,6 +313,11 @@
 
     var mapDef = Maps.buildMap(opts.mapId || 'minimal', rngSeed);
     var walls = mapDef.walls;
+    // Freeze walls once so every bot receives a safe read-only reference with zero per-frame cloning
+    for (var wf = 0; wf < walls.length; wf++) {
+      Object.freeze(walls[wf]);
+    }
+    Object.freeze(walls);
     var spawns = mapDef.spawns;
 
     var rawBots = (opts.bots || []).slice(0, 10);
@@ -341,7 +361,7 @@
         bodyAngle: angleToCenter,
         aim: angleToCenter,
         alive: true,
-        cooldown: 0.3,
+        cooldown: 0.26 + (i % 6) * 0.03,
         weapon: 'normal',
         weaponAmmo: 0,
         outsideTimer: 0,
@@ -363,6 +383,7 @@
           lastError: comp.ok ? '' : (comp.error || '编译失败'),
           maxCallMs: 0,
           totalCallMs: 0,
+          emaCallMs: 0,
           survivalTime: 0
         },
         muzzleFlash: 0,
@@ -623,7 +644,7 @@
         width: CONFIG.WIDTH,
         height: CONFIG.HEIGHT,
         wallHalfWidth: CONFIG.WALL_HALF_WIDTH,
-        walls: Maps.cloneWalls(walls),
+        walls: walls,
         safeZone: {
           enabled: state.safeZone.enabled,
           x: state.safeZone.x,
@@ -1083,6 +1104,7 @@
         }
         var elapsed = performance.now() - t0;
         t.stats.totalCallMs += elapsed;
+        t.stats.emaCallMs = t.stats.ticks === 0 ? elapsed : (t.stats.emaCallMs * 0.85 + elapsed * 0.15);
         if (elapsed > t.stats.maxCallMs) t.stats.maxCallMs = elapsed;
         t.stats.ticks += 1;
 
@@ -1243,6 +1265,7 @@
           errors: st.errors,
           lastError: st.lastError,
           avgCallMs: Math.round(avgCallMs * 100) / 100,
+          emaCallMs: Math.round(st.emaCallMs * 100) / 100,
           maxCallMs: Math.round(st.maxCallMs * 100) / 100
         };
       });
