@@ -14,13 +14,29 @@
     var CH = H + PAD * 2;
     var dpr = 1;
 
-    var tracks = [];
+    // Offscreen persistent track canvas (single drawImage per frame instead of 420 transform calls)
+    var trackCanvas = document.createElement('canvas');
+    trackCanvas.width = W;
+    trackCanvas.height = H;
+    var trackCtx = trackCanvas.getContext('2d');
+    var trackFadeTimer = 0;
+
+    // Offscreen cached static walls & rounded white arena background
+    var wallCanvas = document.createElement('canvas');
+    wallCanvas.width = W + 24;
+    wallCanvas.height = H + 24;
+    var wallCtx = wallCanvas.getContext('2d');
+    var cachedWallsRef = null;
+    var cachedDebugFlag = false;
+
     var ripples = [];
     var beams = [];
     var particles = [];
     var zoom = 1;
     var camX = W / 2;
     var camY = H / 2;
+
+    var shadeCache = {};
 
     function resize() {
       dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -32,7 +48,9 @@
     resize();
 
     function clearEffects() {
-      tracks.length = 0;
+      trackCtx.clearRect(0, 0, W, H);
+      trackFadeTimer = 0;
+      cachedWallsRef = null;
       ripples.length = 0;
       beams.length = 0;
       particles.length = 0;
@@ -41,14 +59,78 @@
       camY = H / 2;
     }
 
+    function drawRoundRectOn(c, x, y, w, h, r) {
+      c.beginPath();
+      c.moveTo(x + r, y);
+      c.lineTo(x + w - r, y);
+      c.quadraticCurveTo(x + w, y, x + w, y + r);
+      c.lineTo(x + w, y + h - r);
+      c.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      c.lineTo(x + r, y + h);
+      c.quadraticCurveTo(x, y + h, x, y + h - r);
+      c.lineTo(x, y + r);
+      c.quadraticCurveTo(x, y, x + r, y);
+      c.closePath();
+    }
+
+    function ensureWallCache(walls, hw, showDebug) {
+      if (cachedWallsRef === walls && cachedDebugFlag === showDebug) return;
+      cachedWallsRef = walls;
+      cachedDebugFlag = showDebug;
+
+      wallCtx.clearRect(0, 0, wallCanvas.width, wallCanvas.height);
+      wallCtx.save();
+      wallCtx.translate(12, 12);
+      wallCtx.lineCap = 'round';
+      wallCtx.lineJoin = 'round';
+      wallCtx.strokeStyle = '#1f2937';
+      wallCtx.lineWidth = hw * 2;
+      wallCtx.beginPath();
+      for (var i = 4; i < walls.length; i++) {
+        var w = walls[i];
+        wallCtx.moveTo(w.x1, w.y1);
+        wallCtx.lineTo(w.x2, w.y2);
+      }
+      wallCtx.stroke();
+
+      wallCtx.strokeStyle = '#1e242b';
+      wallCtx.lineWidth = hw * 2 + 2;
+      drawRoundRectOn(wallCtx, 0, 0, W, H, 8);
+      wallCtx.stroke();
+
+      if (showDebug) {
+        wallCtx.fillStyle = '#0ea5e9';
+        wallCtx.beginPath();
+        for (var j = 0; j < walls.length; j++) {
+          var dw = walls[j];
+          wallCtx.moveTo(dw.x1 + 2.5, dw.y1);
+          wallCtx.arc(dw.x1, dw.y1, 2.5, 0, Math.PI * 2);
+          wallCtx.moveTo(dw.x2 + 2.5, dw.y2);
+          wallCtx.arc(dw.x2, dw.y2, 2.5, 0, Math.PI * 2);
+        }
+        wallCtx.fill();
+      }
+      wallCtx.restore();
+    }
+
+    function stampTrack(x, y, angle) {
+      trackCtx.save();
+      trackCtx.translate(x, y);
+      trackCtx.rotate(angle);
+      trackCtx.fillStyle = 'rgba(148, 163, 184, 0.28)';
+      trackCtx.fillRect(-3, -10.5, 5, 3);
+      trackCtx.fillRect(-3, 7.5, 5, 3);
+      trackCtx.restore();
+    }
+
     function consumeEvents(events) {
       if (!events || events.length === 0) return;
       for (var i = 0; i < events.length; i++) {
         var e = events[i];
         if (e.type === 'track') {
-          tracks.push({ x: e.x, y: e.y, angle: e.angle, alpha: 0.28 });
-          if (tracks.length > 420) tracks.shift();
+          stampTrack(e.x, e.y, e.angle);
         } else if (e.type === 'ripple') {
+          if (ripples.length > 60) ripples.shift();
           ripples.push({ x: e.x, y: e.y, r: 4, maxR: 26, life: 0.42, maxLife: 0.42, color: e.color || '#f59e0b' });
         } else if (e.type === 'laserBeam') {
           beams.push({ points: e.points, color: e.color || '#06b6d4', life: 0.36, maxLife: 0.36 });
@@ -60,7 +142,7 @@
           ripples.push({ x: e.x, y: e.y, r: 4, maxR: 18, life: 0.3, maxLife: 0.3, color: '#16a34a' });
         } else if (e.type === 'mineBlast') {
           ripples.push({ x: e.x, y: e.y, r: 8, maxR: e.radius || 46, life: 0.48, maxLife: 0.48, color: '#ef4444' });
-          for (var mb = 0; mb < 20; mb++) {
+          for (var mb = 0; mb < 18; mb++) {
             var ma = Math.random() * Math.PI * 2;
             var ms = 40 + Math.random() * 170;
             particles.push({
@@ -100,13 +182,21 @@
           ripples.push({ x: e.x, y: e.y, r: 8, maxR: 52, life: 0.55, maxLife: 0.55, color: e.color || '#ef4444' });
         }
       }
+      if (particles.length > 160) particles.splice(0, particles.length - 160);
     }
 
     function updateEffects(dt, state) {
-      for (var i = tracks.length - 1; i >= 0; i--) {
-        tracks[i].alpha -= dt * 0.045;
-        if (tracks[i].alpha <= 0) tracks.splice(i, 1);
+      // Gently fade persistent track canvas using destination-out every 0.15s
+      trackFadeTimer += dt;
+      if (trackFadeTimer >= 0.15) {
+        trackFadeTimer = 0;
+        trackCtx.save();
+        trackCtx.globalCompositeOperation = 'destination-out';
+        trackCtx.fillStyle = 'rgba(0, 0, 0, 0.035)';
+        trackCtx.fillRect(0, 0, W, H);
+        trackCtx.restore();
       }
+
       for (var r = ripples.length - 1; r >= 0; r--) {
         var rp = ripples[r];
         rp.life -= dt;
@@ -147,67 +237,6 @@
       camY += (ty - camY) * lerp;
     }
 
-    function drawRoundRect(x, y, w, h, r) {
-      ctx.beginPath();
-      ctx.moveTo(x + r, y);
-      ctx.lineTo(x + w - r, y);
-      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-      ctx.lineTo(x + w, y + h - r);
-      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-      ctx.lineTo(x + r, y + h);
-      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-      ctx.lineTo(x, y + r);
-      ctx.quadraticCurveTo(x, y, x + r, y);
-      ctx.closePath();
-    }
-
-    function drawWalls(walls, hw, showDebug) {
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.strokeStyle = '#1f2937';
-      ctx.lineWidth = hw * 2;
-      ctx.beginPath();
-      for (var i = 4; i < walls.length; i++) {
-        var w = walls[i];
-        ctx.moveTo(w.x1, w.y1);
-        ctx.lineTo(w.x2, w.y2);
-      }
-      ctx.stroke();
-
-      ctx.strokeStyle = '#1e242b';
-      ctx.lineWidth = hw * 2 + 2;
-      drawRoundRect(0, 0, W, H, 8);
-      ctx.stroke();
-
-      if (showDebug) {
-        ctx.fillStyle = '#0ea5e9';
-        for (var j = 0; j < walls.length; j++) {
-          var dw = walls[j];
-          ctx.beginPath();
-          ctx.arc(dw.x1, dw.y1, 2.5, 0, Math.PI * 2);
-          ctx.arc(dw.x2, dw.y2, 2.5, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-      ctx.restore();
-    }
-
-    function drawTracks() {
-      ctx.save();
-      for (var i = 0; i < tracks.length; i++) {
-        var tr = tracks[i];
-        ctx.save();
-        ctx.translate(tr.x, tr.y);
-        ctx.rotate(tr.angle);
-        ctx.fillStyle = 'rgba(148, 163, 184, ' + tr.alpha.toFixed(3) + ')';
-        ctx.fillRect(-3, -10.5, 5, 3);
-        ctx.fillRect(-3, 7.5, 5, 3);
-        ctx.restore();
-      }
-      ctx.restore();
-    }
-
     function drawItems(items, time) {
       if (!items || items.length === 0) return;
       for (var i = 0; i < items.length; i++) {
@@ -223,17 +252,16 @@
           : '#16a34a';
 
         ctx.fillStyle = 'rgba(15, 23, 42, 0.08)';
-        drawRoundRect(-13, -11, 26, 26, 7);
+        drawRoundRectOn(ctx, -13, -11, 26, 26, 7);
         ctx.fill();
 
         ctx.fillStyle = '#ffffff';
         ctx.strokeStyle = accent;
         ctx.lineWidth = 2.2;
-        drawRoundRect(-13, -13, 26, 26, 7);
+        drawRoundRectOn(ctx, -13, -13, 26, 26, 7);
         ctx.fill();
         ctx.stroke();
 
-        // Minimalist weapon glyphs
         ctx.fillStyle = accent;
         ctx.strokeStyle = accent;
         if (it.type === 'laser') {
@@ -290,7 +318,6 @@
           ctx.arc(0, 0, 3, 0, Math.PI * 2);
           ctx.fill();
         } else {
-          // Armed stealth mine: very faint pulsing red dot
           var blink = 0.22 + 0.22 * (0.5 + 0.5 * Math.sin(time * 7 + mn.id));
           ctx.fillStyle = 'rgba(225, 29, 72, ' + blink.toFixed(3) + ')';
           ctx.beginPath();
@@ -334,6 +361,7 @@
     }
 
     function drawBeams() {
+      if (beams.length === 0) return;
       for (var i = 0; i < beams.length; i++) {
         var bm = beams[i];
         if (!bm.points || bm.points.length < 2) continue;
@@ -356,13 +384,14 @@
     }
 
     function drawRipples() {
+      if (ripples.length === 0) return;
       ctx.save();
+      ctx.lineWidth = 2.5;
       for (var i = 0; i < ripples.length; i++) {
         var rp = ripples[i];
         var alpha = Math.max(0, rp.life / rp.maxLife);
         ctx.strokeStyle = rp.color || '#f59e0b';
         ctx.globalAlpha = alpha * 0.85;
-        ctx.lineWidth = 2.5;
         ctx.beginPath();
         ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
         ctx.stroke();
@@ -401,6 +430,10 @@
         ctx.restore();
       }
 
+      var darkTread = shadeColor(tank.color, -0.25);
+      var darkEdge = shadeColor(tank.color, -0.35);
+      var darkBarrel = shadeColor(tank.color, -0.22);
+
       ctx.save();
       ctx.translate(tank.x, tank.y);
 
@@ -411,30 +444,30 @@
 
       ctx.save();
       ctx.rotate(tank.bodyAngle);
-      ctx.fillStyle = shadeColor(tank.color, -0.25);
-      drawRoundRect(-14, -12.5, 28, 5.5, 2);
+      ctx.fillStyle = darkTread;
+      drawRoundRectOn(ctx, -14, -12.5, 28, 5.5, 2);
       ctx.fill();
-      drawRoundRect(-14, 7, 28, 5.5, 2);
+      drawRoundRectOn(ctx, -14, 7, 28, 5.5, 2);
       ctx.fill();
 
       ctx.fillStyle = tank.color;
-      ctx.strokeStyle = shadeColor(tank.color, -0.35);
+      ctx.strokeStyle = darkEdge;
       ctx.lineWidth = 1.4;
-      drawRoundRect(-12.5, -8.5, 25, 17, 3.5);
+      drawRoundRectOn(ctx, -12.5, -8.5, 25, 17, 3.5);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
-      drawRoundRect(-9, -5.5, 18, 4.5, 2);
+      drawRoundRectOn(ctx, -9, -5.5, 18, 4.5, 2);
       ctx.fill();
       ctx.restore();
 
       ctx.save();
       ctx.rotate(tank.aim);
-      ctx.fillStyle = shadeColor(tank.color, -0.22);
+      ctx.fillStyle = darkBarrel;
       ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
       ctx.lineWidth = 1;
-      drawRoundRect(2, -2.8, 17, 5.6, 1.8);
+      drawRoundRectOn(ctx, 2, -2.8, 17, 5.6, 1.8);
       ctx.fill();
       ctx.stroke();
 
@@ -442,7 +475,7 @@
       ctx.beginPath();
       ctx.arc(0, 0, 7.2, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = shadeColor(tank.color, -0.35);
+      ctx.strokeStyle = darkEdge;
       ctx.lineWidth = 1.4;
       ctx.stroke();
       ctx.fillStyle = 'rgba(255,255,255,0.28)';
@@ -482,7 +515,7 @@
         var py = Math.max(4, tank.y - 54);
         ctx.globalAlpha = Math.min(1, tank.tauntTimer * 2);
         ctx.fillStyle = 'rgba(17, 24, 39, 0.88)';
-        drawRoundRect(px, py, pw, ph, 6);
+        drawRoundRectOn(ctx, px, py, pw, ph, 6);
         ctx.fill();
         ctx.fillStyle = '#ffffff';
         ctx.textAlign = 'center';
@@ -492,45 +525,107 @@
       ctx.restore();
     }
 
+    // Batched bullet & trail rendering (slashes 360+ draw calls per frame down to < 12)
     function drawBullets(bullets, showDebug) {
-      for (var i = 0; i < bullets.length; i++) {
-        var b = bullets[i];
-        var isHoming = b.type === 'homing';
-        var isPellet = b.type === 'pellet';
+      var n = bullets.length;
+      if (n === 0) return;
 
-        if (b.trail && b.trail.length > 1) {
-          for (var t = 1; t < b.trail.length; t++) {
-            var p0 = b.trail[t - 1];
-            var p1 = b.trail[t];
-            var frac = t / b.trail.length;
-            ctx.strokeStyle = isHoming
-              ? 'rgba(147, 51, 234, ' + (frac * 0.52).toFixed(3) + ')'
-              : isPellet
-                ? 'rgba(234, 88, 12, ' + (frac * 0.42).toFixed(3) + ')'
-                : 'rgba(100, 116, 139, ' + (frac * 0.42).toFixed(3) + ')';
-            ctx.lineWidth = frac * (isHoming ? 6 : isPellet ? 3.8 : 5.2);
-            ctx.lineCap = 'round';
-            ctx.beginPath();
-            ctx.moveTo(p0.x, p0.y);
-            ctx.lineTo(p1.x, p1.y);
-            ctx.stroke();
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      // Batch trails into 3 opacity/width buckets for normal bullets
+      var bands = [
+        { min: 0, max: 0.35, width: 1.6, alpha: 0.12 },
+        { min: 0.35, max: 0.7, width: 3.1, alpha: 0.25 },
+        { min: 0.7, max: 1.01, width: 4.8, alpha: 0.38 }
+      ];
+
+      for (var bi = 0; bi < 3; bi++) {
+        var band = bands[bi];
+        ctx.strokeStyle = 'rgba(100, 116, 139, ' + band.alpha + ')';
+        ctx.lineWidth = band.width;
+        ctx.beginPath();
+        var any = false;
+        for (var i = 0; i < n; i++) {
+          var bl = bullets[i];
+          if (bl.type !== 'normal' || !bl.trail || bl.trail.length < 2) continue;
+          var len = bl.trail.length;
+          for (var t = 1; t < len; t++) {
+            var frac = t / len;
+            if (frac < band.min || frac >= band.max) continue;
+            ctx.moveTo(bl.trail[t - 1].x, bl.trail[t - 1].y);
+            ctx.lineTo(bl.trail[t].x, bl.trail[t].y);
+            any = true;
           }
         }
-        if (showDebug) {
-          ctx.save();
-          ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
-          ctx.setLineDash([4, 3]);
-          ctx.lineWidth = 1.2;
-          ctx.beginPath();
-          ctx.moveTo(b.x, b.y);
-          ctx.lineTo(b.x + b.vx * 0.35, b.y + b.vy * 0.35);
-          ctx.stroke();
-          ctx.restore();
+        if (any) ctx.stroke();
+      }
+
+      // Draw special bullet trails (pellet/homing are few)
+      for (var si = 0; si < n; si++) {
+        var sb = bullets[si];
+        if (sb.type === 'normal' || !sb.trail || sb.trail.length < 2) continue;
+        ctx.strokeStyle = sb.type === 'homing' ? 'rgba(147, 51, 234, 0.38)' : 'rgba(234, 88, 12, 0.32)';
+        ctx.lineWidth = sb.type === 'homing' ? 4.2 : 2.6;
+        ctx.beginPath();
+        ctx.moveTo(sb.trail[0].x, sb.trail[0].y);
+        for (var st = 1; st < sb.trail.length; st++) ctx.lineTo(sb.trail[st].x, sb.trail[st].y);
+        ctx.stroke();
+      }
+
+      if (showDebug) {
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
+        ctx.setLineDash([4, 3]);
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        for (var di = 0; di < n; di++) {
+          var db = bullets[di];
+          ctx.moveTo(db.x, db.y);
+          ctx.lineTo(db.x + db.vx * 0.35, db.y + db.vy * 0.35);
         }
-        if (isHoming) {
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Batch normal bullet bodies
+      ctx.fillStyle = '#111827';
+      ctx.beginPath();
+      var hasNormal = false;
+      for (var ni = 0; ni < n; ni++) {
+        var nb = bullets[ni];
+        if (nb.type !== 'normal') continue;
+        ctx.moveTo(nb.x + 4.5, nb.y);
+        ctx.arc(nb.x, nb.y, 4.5, 0, Math.PI * 2);
+        hasNormal = true;
+      }
+      if (hasNormal) ctx.fill();
+
+      // Batch bounced gold highlight dots
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      var hasBounced = false;
+      for (var hi = 0; hi < n; hi++) {
+        var hb = bullets[hi];
+        if (hb.type !== 'normal' || hb.bounces <= 0) continue;
+        ctx.moveTo(hb.x + 0.5, hb.y - 1);
+        ctx.arc(hb.x - 1, hb.y - 1, 1.5, 0, Math.PI * 2);
+        hasBounced = true;
+      }
+      if (hasBounced) ctx.fill();
+
+      // Draw pellets & homing missiles
+      for (var ki = 0; ki < n; ki++) {
+        var kb = bullets[ki];
+        if (kb.type === 'pellet') {
+          ctx.fillStyle = '#c2410c';
+          ctx.beginPath();
+          ctx.arc(kb.x, kb.y, 3.4, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (kb.type === 'homing') {
           ctx.save();
-          ctx.translate(b.x, b.y);
-          ctx.rotate(Math.atan2(b.vy, b.vx));
+          ctx.translate(kb.x, kb.y);
+          ctx.rotate(Math.atan2(kb.vy, kb.vx));
           ctx.fillStyle = '#7e22ce';
           ctx.beginPath();
           ctx.moveTo(8, 0);
@@ -540,20 +635,14 @@
           ctx.closePath();
           ctx.fill();
           ctx.restore();
-        } else {
-          ctx.fillStyle = isPellet ? '#c2410c' : '#111827';
-          ctx.beginPath();
-          ctx.arc(b.x, b.y, isPellet ? 3.4 : 4.5, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = b.bounces > 0 ? '#f59e0b' : 'rgba(255,255,255,0.45)';
-          ctx.beginPath();
-          ctx.arc(b.x - 1, b.y - 1, isPellet ? 1.1 : 1.5, 0, Math.PI * 2);
-          ctx.fill();
         }
       }
+
+      ctx.restore();
     }
 
     function drawParticles() {
+      if (particles.length === 0) return;
       ctx.save();
       for (var i = 0; i < particles.length; i++) {
         var p = particles[i];
@@ -569,6 +658,9 @@
     function drawSafeZone(sz, time) {
       if (!sz.enabled || !sz.shrinking) return;
       ctx.save();
+      drawRoundRectOn(ctx, 0, 0, W, H, 8);
+      ctx.clip();
+
       ctx.strokeStyle = 'rgba(225, 29, 72, 0.72)';
       ctx.lineWidth = 2;
       ctx.setLineDash([8, 6]);
@@ -590,18 +682,18 @@
       ctx.strokeStyle = 'rgba(16, 185, 129, 0.45)';
       ctx.setLineDash([5, 5]);
       ctx.lineWidth = 1.5;
+      ctx.beginPath();
       for (var i = 0; i < state.tanks.length; i++) {
         var a = state.tanks[i];
         if (!a.alive) continue;
         for (var j = i + 1; j < state.tanks.length; j++) {
           var b = state.tanks[j];
           if (!b.alive || a.teamId !== b.teamId) continue;
-          ctx.beginPath();
           ctx.moveTo(a.x, a.y);
           ctx.lineTo(b.x, b.y);
-          ctx.stroke();
         }
       }
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -613,6 +705,8 @@
     }
 
     function shadeColor(hex, factor) {
+      var key = hex + '|' + factor;
+      if (shadeCache[key]) return shadeCache[key];
       var h = (hex || '#2563eb').replace('#', '');
       if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
       var num = parseInt(h, 16);
@@ -620,7 +714,9 @@
       var r = Math.max(0, Math.min(255, Math.round(((num >> 16) & 255) * k)));
       var g = Math.max(0, Math.min(255, Math.round(((num >> 8) & 255) * k)));
       var b = Math.max(0, Math.min(255, Math.round((num & 255) * k)));
-      return 'rgb(' + r + ',' + g + ',' + b + ')';
+      var out = 'rgb(' + r + ',' + g + ',' + b + ')';
+      shadeCache[key] = out;
+      return out;
     }
 
     function render(state, showDebug) {
@@ -633,18 +729,16 @@
       ctx.translate(-camX, -camY);
 
       ctx.fillStyle = 'rgba(15, 23, 42, 0.08)';
-      drawRoundRect(-2, 4, W + 4, H + 4, 10);
+      drawRoundRectOn(ctx, -2, 4, W + 4, H + 4, 10);
       ctx.fill();
 
       ctx.fillStyle = '#ffffff';
-      drawRoundRect(0, 0, W, H, 8);
+      drawRoundRectOn(ctx, 0, 0, W, H, 8);
       ctx.fill();
 
-      ctx.save();
-      drawRoundRect(0, 0, W, H, 8);
-      ctx.clip();
+      // Single drawImage for all persistent tire tracks
+      ctx.drawImage(trackCanvas, 0, 0);
 
-      drawTracks();
       drawSafeZone(state.safeZone, state.time);
       drawMines(state.mines, state.time);
       drawItems(state.items, state.time);
@@ -660,9 +754,10 @@
       }
 
       drawParticles();
-      ctx.restore();
 
-      drawWalls(state.walls, state.wallHalfWidth, showDebug);
+      // Cached static walls rendered with a single drawImage
+      ensureWallCache(state.walls, state.wallHalfWidth, showDebug);
+      ctx.drawImage(wallCanvas, -12, -12);
 
       for (var j = 0; j < state.tanks.length; j++) {
         drawTankLabel(state.tanks[j]);
