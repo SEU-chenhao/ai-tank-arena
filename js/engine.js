@@ -387,7 +387,6 @@
           survivalTime: 0
         },
         muzzleFlash: 0,
-        trailDist: 0,
         lastAction: null,
         aiPhase: i % 2
       });
@@ -1154,8 +1153,6 @@
         var ac = actions[j];
         if (!tk.alive || !ac) continue;
 
-        var prevX = tk.x;
-        var prevY = tk.y;
         tk.vx = ac.moveX * CONFIG.TANK_SPEED;
         tk.vy = ac.moveY * CONFIG.TANK_SPEED;
         tk.x += tk.vx * dt;
@@ -1171,12 +1168,6 @@
         }
 
         if (resolveTankWalls(tk)) tk.stats.wallHits += 1;
-
-        tk.trailDist += Math.hypot(tk.x - prevX, tk.y - prevY);
-        if (tk.trailDist >= 6) {
-          tk.trailDist = 0;
-          pushEvent({ type: 'track', x: tk.x, y: tk.y, angle: tk.bodyAngle });
-        }
 
         if (ac.shoot && tk.cooldown <= 0) {
           fireWeapon(tk);
