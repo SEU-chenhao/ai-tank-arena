@@ -14,13 +14,6 @@
     var CH = H + PAD * 2;
     var dpr = 1;
 
-    // Offscreen persistent track canvas (single drawImage per frame instead of 420 transform calls)
-    var trackCanvas = document.createElement('canvas');
-    trackCanvas.width = W;
-    trackCanvas.height = H;
-    var trackCtx = trackCanvas.getContext('2d');
-    var trackFadeTimer = 0;
-
     // Offscreen cached static walls & rounded white arena background
     var wallCanvas = document.createElement('canvas');
     wallCanvas.width = W + 24;
@@ -48,8 +41,6 @@
     resize();
 
     function clearEffects() {
-      trackCtx.clearRect(0, 0, W, H);
-      trackFadeTimer = 0;
       cachedWallsRef = null;
       ripples.length = 0;
       beams.length = 0;
@@ -113,23 +104,11 @@
       wallCtx.restore();
     }
 
-    function stampTrack(x, y, angle) {
-      trackCtx.save();
-      trackCtx.translate(x, y);
-      trackCtx.rotate(angle);
-      trackCtx.fillStyle = 'rgba(148, 163, 184, 0.28)';
-      trackCtx.fillRect(-3, -10.5, 5, 3);
-      trackCtx.fillRect(-3, 7.5, 5, 3);
-      trackCtx.restore();
-    }
-
     function consumeEvents(events) {
       if (!events || events.length === 0) return;
       for (var i = 0; i < events.length; i++) {
         var e = events[i];
-        if (e.type === 'track') {
-          stampTrack(e.x, e.y, e.angle);
-        } else if (e.type === 'ripple') {
+        if (e.type === 'ripple') {
           if (ripples.length > 60) ripples.shift();
           ripples.push({ x: e.x, y: e.y, r: 4, maxR: 26, life: 0.42, maxLife: 0.42, color: e.color || '#f59e0b' });
         } else if (e.type === 'laserBeam') {
@@ -186,17 +165,6 @@
     }
 
     function updateEffects(dt, state) {
-      // Gently fade persistent track canvas using destination-out every 0.15s
-      trackFadeTimer += dt;
-      if (trackFadeTimer >= 0.15) {
-        trackFadeTimer = 0;
-        trackCtx.save();
-        trackCtx.globalCompositeOperation = 'destination-out';
-        trackCtx.fillStyle = 'rgba(0, 0, 0, 0.035)';
-        trackCtx.fillRect(0, 0, W, H);
-        trackCtx.restore();
-      }
-
       for (var r = ripples.length - 1; r >= 0; r--) {
         var rp = ripples[r];
         rp.life -= dt;
@@ -735,9 +703,6 @@
       ctx.fillStyle = '#ffffff';
       drawRoundRectOn(ctx, 0, 0, W, H, 8);
       ctx.fill();
-
-      // Single drawImage for all persistent tire tracks
-      ctx.drawImage(trackCanvas, 0, 0);
 
       drawSafeZone(state.safeZone, state.time);
       drawMines(state.mines, state.time);
