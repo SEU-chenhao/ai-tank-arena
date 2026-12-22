@@ -9,8 +9,8 @@
   var Renderer = TA.Renderer;
   var Recorder = TA.Recorder;
 
-  var STORAGE_KEY = 'ai_tank_trouble_bots_v4';
-  var LEGACY_KEYS = ['ai_tank_trouble_bots_v3'];
+  var STORAGE_KEY = 'ai_tank_trouble_bots_v5';
+  var LEGACY_KEYS = [];
   var MAX_BOTS = 10;
 
   function $(id) {
@@ -977,9 +977,9 @@
       botConfigs = cloneDefaultBots();
       saveBotConfigs();
       lastBatch = null;
-      $('batchContainer').innerHTML = '<div class="empty-hint">已重置为演示选手，点击「跑10局」开始测试！</div>';
+      $('batchContainer').innerHTML = '<div class="empty-hint">已恢复默认 8 模型阵容，点击「跑10局」开始测试！</div>';
       createNewMatch(false);
-      showToast('已重置演示选手');
+      showToast('已恢复默认 8 模型阵容');
     });
     $('exportConfigBtn').addEventListener('click', function () {
       var blob = new Blob([JSON.stringify(botConfigs, null, 2)], { type: 'application/json' });
