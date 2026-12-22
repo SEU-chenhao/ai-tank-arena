@@ -107,16 +107,24 @@
   var canvas = $('arenaCanvas');
   var renderer = Renderer.createRenderer(canvas);
   var recorder = Recorder.createRecorder(canvas, {
-    onStart: function () {
+    onStart: function (info) {
+      renderer.setMinDpr(2);
       updateRecordBtn();
-      showToast('已开始合成录屏，结算后 2.5s 自动导出 .webm');
+      var fmtText = info && info.isMp4 ? '超清 MP4 ' : '超清 WebM（当前浏览器不支持原生 MP4）';
+      showToast('已开始' + fmtText + '录屏（1680×1400），结算后 2.5s 自动导出');
     },
-    onStop: function (bytes) {
+    onStop: function (info) {
+      renderer.setMinDpr(1);
       updateRecordBtn();
-      var kb = Math.round((bytes || 0) / 1024);
-      showToast('录屏已导出下载（' + kb + ' KB .webm）！');
+      var sizeBytes = (info && info.size) || 0;
+      var ext = (info && info.ext) || 'mp4';
+      var sizeText = sizeBytes >= 1024 * 1024
+        ? (sizeBytes / (1024 * 1024)).toFixed(2) + ' MB'
+        : Math.round(sizeBytes / 1024) + ' KB';
+      showToast('高清录屏已导出下载（' + sizeText + ' .' + ext + '）！');
     },
     onError: function (msg) {
+      renderer.setMinDpr(1);
       updateRecordBtn();
       showToast(msg);
     }
