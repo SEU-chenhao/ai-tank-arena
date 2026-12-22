@@ -99,6 +99,10 @@
   var lastReport = null;
   var lastBatch = null;
   var editingBotId = null;
+  var lastHudSig = '';
+  var perfTimer = 0;
+  var fpsFrames = 0;
+  var fpsAccum = 0;
 
   var canvas = $('arenaCanvas');
   var renderer = Renderer.createRenderer(canvas);
@@ -238,6 +242,9 @@
       seed: Math.floor(Math.random() * 1e8)
     });
     lastReport = engine.getMatchReport();
+    lastHudSig = '';
+    accTime = 0;
+    lastTs = 0;
     renderer.clearEffects();
     renderer.render(engine.state, showDebug);
     $('killCardOverlay').classList.remove('show');
@@ -245,7 +252,7 @@
     updatePlayBtn();
     updateRuleHint();
     renderBotList();
-    renderHudAndPanel();
+    renderHudAndPanel(true);
   }
 
   function ensureBotCount(target) {
@@ -362,6 +369,9 @@
             (inMatch ? (live ? (live.alive ? '上场 · 杀 ' + live.stats.kills : '已阵亡') : '上场') : '休战') +
           '</label>' +
           '<span>' +
+            '<span class="bot-perf" data-role="perf" style="display:' + (inMatch && live && live.stats.ticks > 0 ? 'inline-block' : 'none') + ';">' +
+              (live ? live.stats.emaCallMs.toFixed(1) + 'ms' : '') +
+            '</span>' +
             (botConfigs.length > 2 ? '<button class="btn btn-sm btn-danger" data-role="remove" style="padding:1px 6px;" title="删除该槽位">删</button>' : '') +
           '</span>' +
         '</div>' +
@@ -384,7 +394,7 @@
         b.name = e.target.value.trim() || ('选手' + (idx + 1));
         if (live) live.name = b.name;
         saveBotConfigs();
-        renderHudAndPanel();
+        renderHudAndPanel(true);
       });
 
       var teamSel = card.querySelector('[data-role="team"]');
@@ -446,14 +456,53 @@
     });
   }
 
-  function renderHudAndPanel() {
+  function updateClockOnly() {
+    if (!engine) return;
+    $('hudClock').textContent = formatClock(engine.state.time);
+  }
+
+  function updatePerfBadges() {
+    if (!engine) return;
+    var cards = $('botList').querySelectorAll('.bot-card');
+    var liveMap = {};
+    engine.state.tanks.forEach(function (t) { liveMap[t.id] = t; });
+    botConfigs.forEach(function (b, idx) {
+      var card = cards[idx];
+      if (!card) return;
+      var el = card.querySelector('[data-role="perf"]');
+      if (!el) return;
+      var live = liveMap[b.id];
+      if (!live || live.stats.ticks === 0) {
+        el.style.display = 'none';
+        return;
+      }
+      var ms = live.stats.emaCallMs;
+      el.style.display = 'inline-block';
+      el.textContent = ms.toFixed(1) + 'ms';
+      el.className = 'bot-perf' + (ms > 3 ? ' hot' : ms >= 1 ? ' warn' : '');
+      el.title = '单帧平滑耗时 ' + ms.toFixed(2) + ' ms（峰值 ' + live.stats.maxCallMs.toFixed(2) + ' ms）';
+    });
+  }
+
+  function buildHudSignature(rep) {
+    var botSig = rep.bots.map(function (b) {
+      return b.id + ':' + b.name + ':' + (b.alive ? 1 : 0) + ':' + b.kills + ':' + b.teamKills + ':' + b.selfKills + ':' + b.weapon;
+    }).join('|');
+    return rep.mode + '#' + rep.shortLabel + '#' + (rep.finished ? 1 : 0) + '#' + rep.killFeed.length + '#' + botSig;
+  }
+
+  function renderHudAndPanel(force) {
     if (!engine) return;
     var rep = engine.getMatchReport();
     lastReport = rep;
 
     var shortMode = rep.shortLabel || (rep.mode === 'ffa' ? 'FFA' : 'team');
-    $('hudModeLabel').textContent = 'AI 坦克动荡：' + shortMode;
     $('hudClock').textContent = formatClock(rep.duration);
+
+    var sig = buildHudSignature(rep);
+    if (!force && sig === lastHudSig) return;
+    lastHudSig = sig;
+    $('hudModeLabel').textContent = 'AI 坦克动荡：' + shortMode;
 
     var hudTeams = $('hudTeams');
     if (rep.finished && rep.winnerTank) {
@@ -707,8 +756,18 @@
 
   function loop(ts) {
     if (!lastTs) lastTs = ts;
-    var rawDt = Math.min(0.05, (ts - lastTs) / 1000);
+    var rawDt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
     lastTs = ts;
+
+    fpsFrames += 1;
+    fpsAccum += rawDt;
+    if (fpsAccum >= 0.5) {
+      var fps = Math.round(fpsFrames / fpsAccum);
+      var fpsEl = $('hudFps');
+      if (fpsEl) fpsEl.textContent = fps + ' FPS';
+      fpsFrames = 0;
+      fpsAccum = 0;
+    }
 
     if (engine) {
       if (isRunning && !engine.state.finished) {
@@ -716,17 +775,23 @@
         var fixedDt = Engine.CONFIG.DT;
         var maxSteps = Math.max(2, Math.ceil(speedMultiplier * 4));
         var steps = 0;
+        var frameBudgetStart = performance.now();
         while (accTime >= fixedDt && steps < maxSteps && !engine.state.finished) {
           engine.step();
           accTime -= fixedDt;
           steps += 1;
+          if (performance.now() - frameBudgetStart > 14) {
+            // Drop excess backlog to avoid spiral-of-death frame freezes
+            accTime = Math.min(accTime, fixedDt);
+            break;
+          }
         }
         renderer.consumeEvents(engine.consumeEvents());
         if (engine.state.finished) {
           isRunning = false;
           updatePlayBtn();
           renderBotList();
-          renderHudAndPanel();
+          renderHudAndPanel(true);
           if (recorder.isRecording()) recorder.scheduleAutoStop(2500);
         }
       }
@@ -739,8 +804,17 @@
       uiTimer += rawDt;
       if (uiTimer >= 0.12) {
         uiTimer = 0;
-        if (isRunning) renderHudAndPanel();
+        if (isRunning) {
+          updateClockOnly();
+          renderHudAndPanel(false);
+        }
         if (recorder.isRecording()) updateRecordBtn();
+      }
+
+      perfTimer += rawDt;
+      if (perfTimer >= 0.5) {
+        perfTimer = 0;
+        if (isRunning) updatePerfBadges();
       }
     }
 
@@ -827,6 +901,8 @@
         createNewMatch(true);
       } else if (!isRunning) {
         isRunning = true;
+        accTime = 0;
+        lastTs = 0;
         updatePlayBtn();
       }
       recorder.start();
@@ -840,6 +916,7 @@
         return;
       }
       isRunning = !isRunning;
+      if (isRunning) { accTime = 0; lastTs = 0; }
       updatePlayBtn();
     });
     $('restartBtn').addEventListener('click', function () {
