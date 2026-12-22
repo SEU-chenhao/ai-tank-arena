@@ -369,7 +369,7 @@
             (inMatch ? (live ? (live.alive ? '上场 · 杀 ' + live.stats.kills : '已阵亡') : '上场') : '休战') +
           '</label>' +
           '<span>' +
-            '<span class="bot-perf" data-role="perf" style="display:' + (inMatch && live && live.stats.ticks > 0 ? 'inline-block' : 'none') + ';">' +
+            '<span class="bot-perf' + (live && live.stats.emaCallMs > 3 ? ' hot' : live && live.stats.emaCallMs >= 1 ? ' warn' : '') + '" data-role="perf" style="display:' + (inMatch && live && live.stats.ticks > 0 ? 'inline-block' : 'none') + ';">' +
               (live ? live.stats.emaCallMs.toFixed(1) + 'ms' : '') +
             '</span>' +
             (botConfigs.length > 2 ? '<button class="btn btn-sm btn-danger" data-role="remove" style="padding:1px 6px;" title="删除该槽位">删</button>' : '') +
