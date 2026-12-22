@@ -13,11 +13,13 @@
     var CW = W + PAD * 2;
     var CH = H + PAD * 2;
     var dpr = 1;
+    var minDpr = 1;
 
-    // Offscreen cached static walls & rounded white arena background
+    // Offscreen cached static walls at 2x resolution for crisp zoom & HD MP4 recording
+    var WALL_SCALE = 2;
     var wallCanvas = document.createElement('canvas');
-    wallCanvas.width = W + 24;
-    wallCanvas.height = H + 24;
+    wallCanvas.width = (W + 24) * WALL_SCALE;
+    wallCanvas.height = (H + 24) * WALL_SCALE;
     var wallCtx = wallCanvas.getContext('2d');
     var cachedWallsRef = null;
     var cachedDebugFlag = false;
@@ -32,10 +34,20 @@
     var shadeCache = {};
 
     function resize() {
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.max(minDpr, Math.min(window.devicePixelRatio || 1, 2));
       canvas.width = CW * dpr;
       canvas.height = CH * dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+    }
+
+    function setMinDpr(val) {
+      var next = Math.max(1, Math.min(2, val || 1));
+      if (next !== minDpr) {
+        minDpr = next;
+        resize();
+      }
     }
 
     resize();
@@ -69,8 +81,10 @@
       cachedWallsRef = walls;
       cachedDebugFlag = showDebug;
 
+      wallCtx.setTransform(1, 0, 0, 1, 0, 0);
       wallCtx.clearRect(0, 0, wallCanvas.width, wallCanvas.height);
       wallCtx.save();
+      wallCtx.scale(WALL_SCALE, WALL_SCALE);
       wallCtx.translate(12, 12);
       wallCtx.lineCap = 'round';
       wallCtx.lineJoin = 'round';
@@ -720,9 +734,9 @@
 
       drawParticles();
 
-      // Cached static walls rendered with a single drawImage
+      // Cached 2x static walls rendered down/up cleanly to logical arena size
       ensureWallCache(state.walls, state.wallHalfWidth, showDebug);
-      ctx.drawImage(wallCanvas, -12, -12);
+      ctx.drawImage(wallCanvas, -12, -12, W + 24, H + 24);
 
       for (var j = 0; j < state.tanks.length; j++) {
         drawTankLabel(state.tanks[j]);
@@ -733,6 +747,7 @@
 
     return {
       resize: resize,
+      setMinDpr: setMinDpr,
       clearEffects: clearEffects,
       consumeEvents: consumeEvents,
       updateEffects: updateEffects,
