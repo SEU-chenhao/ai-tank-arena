@@ -935,9 +935,57 @@
     // Code modal
     $('closeCodeModalBtn').addEventListener('click', closeCodeModal);
     $('cancelCodeBtn').addEventListener('click', closeCodeModal);
-    $('loadTemplateBtn').addEventListener('click', function () {
-      $('codeTextarea').value = Bots.SIMPLE_TEMPLATE_CODE;
-      setCodeBanner('ok', '已载入极简可用模板。');
+    $('clearCodeBtn').addEventListener('click', function () {
+      var ta = $('codeTextarea');
+      ta.value = '';
+      setCodeBanner('ok', '已清空原代码，直接 Ctrl+V 粘贴即可。');
+      ta.focus();
+    });
+    $('pasteReplaceBtn').addEventListener('click', function () {
+      var ta = $('codeTextarea');
+      function fallbackSelect() {
+        ta.focus();
+        ta.select();
+        var msg = '浏览器未开启自动读剪贴板权限，已帮你全选原代码，直接按 Ctrl+V 即可一键覆盖粘贴！';
+        setCodeBanner('err', msg);
+        showToast(msg);
+      }
+      if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
+        fallbackSelect();
+        return;
+      }
+      navigator.clipboard.readText().then(
+        function (text) {
+          if (!text || !text.trim()) {
+            setCodeBanner('err', '剪贴板为空，请先复制模型生成的 JS 代码再点一键粘贴。');
+            ta.focus();
+            return;
+          }
+          ta.value = text;
+          runSmokeTest();
+        },
+        function () {
+          fallbackSelect();
+        }
+      );
+    });
+    $('templateSelect').addEventListener('change', function (e) {
+      var key = e.target.value;
+      if (!key) return;
+      var ta = $('codeTextarea');
+      if (key === 'slot_default') {
+        var idx = botConfigs.findIndex(function (b) { return b.id === editingBotId; });
+        var safeIdx = idx >= 0 ? idx : 0;
+        var defBot = Bots.DEFAULT_BOTS[safeIdx];
+        var presets = Bots.CODE_PRESETS || [Bots.SIMPLE_TEMPLATE_CODE];
+        ta.value = defBot ? defBot.code : presets[safeIdx % presets.length];
+        setCodeBanner('ok', '已恢复该槽位默认演示代码。');
+      } else if (Bots.NAMED_TEMPLATES && Bots.NAMED_TEMPLATES[key]) {
+        var tpl = Bots.NAMED_TEMPLATES[key];
+        ta.value = tpl.code;
+        setCodeBanner('ok', '已载入「' + tpl.label + '」。');
+      }
+      e.target.value = '';
     });
     $('smokeTestBtn').addEventListener('click', runSmokeTest);
     $('saveCodeBtn').addEventListener('click', function () {
