@@ -286,12 +286,21 @@
 
   var TEAM_OPTIONS = ['A', 'B', 'C', 'D'];
 
+  var NAMED_TEMPLATES = {
+    simple: { label: '极简入门模板', code: SIMPLE_TEMPLATE_CODE },
+    aggressive: { label: '激进突击模板', code: CODE_AGGRESSIVE },
+    sniper: { label: '几何弹射模板', code: CODE_SNIPER },
+    flanker: { label: '灵动游击模板', code: CODE_FLANKER },
+    survivor: { label: '极限生存模板', code: CODE_SURVIVOR }
+  };
+
   TA.Bots = {
     DEFAULT_BOTS: DEFAULT_BOTS,
     SIMPLE_TEMPLATE_CODE: SIMPLE_TEMPLATE_CODE,
     PRESET_LLM_NAMES: PRESET_LLM_NAMES,
     PALETTE: PALETTE,
     TEAM_OPTIONS: TEAM_OPTIONS,
-    CODE_PRESETS: [CODE_AGGRESSIVE, CODE_SNIPER, CODE_FLANKER, CODE_SURVIVOR]
+    CODE_PRESETS: [CODE_AGGRESSIVE, CODE_SNIPER, CODE_FLANKER, CODE_SURVIVOR],
+    NAMED_TEMPLATES: NAMED_TEMPLATES
   };
 })(window);
