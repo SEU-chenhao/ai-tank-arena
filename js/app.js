@@ -9,7 +9,7 @@
   var Renderer = TA.Renderer;
   var Recorder = TA.Recorder;
 
-  var STORAGE_KEY = 'ai_tank_trouble_bots_v5';
+  var STORAGE_KEY = 'ai_tank_trouble_bots_v6';
   var LEGACY_KEYS = [];
   var MAX_BOTS = 10;
 
